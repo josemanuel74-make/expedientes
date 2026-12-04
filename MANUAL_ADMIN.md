@@ -59,10 +59,12 @@ El admin puede generar cualquier documento, pero ese es el reparto operativo act
 1. En Nuevo expediente, selecciona al alumno.
 2. En Posibles cargos a partir de los partes, pulsa Consultar partes. Se muestran todos los partes disponibles del alumno en el curso, sin pedir fechas.
 3. Comprueba la identidad, el grupo y las fechas. Marca solo los partes relacionados con el expediente.
-4. Pulsa Redactar borrador y revisa o modifica el texto.
-5. Pulsa Añadir a Hechos. Puedes seguir editando los hechos antes de guardar.
+4. Pulsa Redactar borrador y revisa o modifica el texto y sus fuentes.
+5. Marca Revisión completada por Jefatura y pulsa Añadir a Hechos. Puedes seguir editando los hechos antes de guardar.
 
-El borrador sigue el estilo breve de los expedientes del centro: un párrafo con los comportamientos concretos descritos, agrupando las repeticiones, el número de partes seleccionados y el periodo. Se basa en formulaciones reconocidas de los relatos, no en las categorías generales del Excel. No copia los relatos uno por uno ni incorpora acusaciones de otros expedientes. Los relatos que no puede sintetizar de forma fiable quedan señalados como pendientes de revisión y concreción en el propio borrador. No establece hechos probados ni propone una sanción. Jefatura debe revisar el resumen y concretar los hechos pertinentes a partir de los originales antes de guardar. Consultar o redactar no crea el expediente.
+El borrador lo redacta un modelo de IA privado ejecutado en el Mac. Primero extrae los fragmentos relevantes de los relatos completos; la aplicación comprueba que sean textuales. Después redacta una síntesis, agrupando hechos y repeticiones en un párrafo breve; el número de partes y el periodo se añaden desde los datos originales. No se envían a proveedores de IA externos ni se incorporan las correcciones anteriores como cargos nuevos. Comprobar los fragmentos no garantiza que la interpretación sea correcta: Jefatura debe revisar siempre el texto y sus fuentes antes de guardar.
+
+En Fuentes del borrador se pueden consultar los relatos originales utilizados para la síntesis. Si el motor identifica partes o detalles sin cubrir, aparece un aviso junto al borrador. Si el motor no está disponible o devuelve un resultado que no se puede verificar, se muestra un error, no un texto de relleno. El Mac y Ollama deben estar encendidos y conectados; la generación puede tardar unos minutos. Consultar o redactar no crea ni modifica automáticamente un expediente.
 
 La pantalla muestra la fecha del Excel consultado. La copia de partes se actualiza cada cinco minutos mientras el Mac encargado de la sincronización está encendido, con sesión iniciada y conexión. Si falta la copia o hay una identidad ambigua, la app lo indica y no redacta.
 

@@ -1,6 +1,6 @@
 # Partes de Fenicia
 
-El servidor consulta una copia privada normalizada del Excel del curso, no el OneDrive directamente. Solo administra este asistente el rol admin. No se envían datos a una API de inteligencia artificial; la redacción es determinista, con fechas y referencias al parte original.
+El servidor consulta una copia privada normalizada del Excel del curso, no el OneDrive directamente. Solo administra este asistente el rol admin. La sincronización del Excel es independiente del motor privado de redacción, descrito en PRIVATE_REDACTION.md.
 
 Instalar tools/requirements-discipline-sync.txt en un Python permanente del Mac. Ejecutar tools/install_discipline_sync.py con --excel, --school-year (por ejemplo 2026-2027) y --identity (clave SSH existente del servidor). Desplegar antes disciplinarios/discipline.py en el VPS.
 

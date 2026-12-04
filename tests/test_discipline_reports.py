@@ -10,7 +10,8 @@ from openpyxl import Workbook
 
 from disciplinarios.app import create_app
 from disciplinarios.db import close_db
-from disciplinarios.discipline import draft_facts, matching_reports
+from disciplinarios.discipline import matching_reports
+from disciplinarios.redaction import RedactionError
 from tools.discipline_excel import read_reports
 
 
@@ -58,82 +59,6 @@ class DisciplineReaderTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             matching_reports(self.snapshot, self.student)
 
-    def test_draft_summarizes_selected_parts_without_copying_or_prior_corrections(self):
-        reports, _ = matching_reports(self.snapshot, self.student)
-        reports[0]['correction'] = 'Sanción anterior que no debe proponerse'
-        draft = draft_facts([reports[0]])
-        self.assertIn('01/10/2026', draft)
-        self.assertIn('Consta un parte', draft)
-        self.assertNotIn(reports[0]['incident'], draft)
-        self.assertNotIn('02/10/2026', draft)
-        self.assertNotIn(reports[1]['incident'], draft)
-        self.assertNotIn(reports[0]['correction'], draft)
-
-    def test_narrative_uses_incidents_not_broad_structured_categories(self):
-        reports, _ = matching_reports(self.snapshot, self.student)
-        reports[0]['conduct'] = 'Conductas contrarias a las normas de convivencia.Contraria'
-        reports[1]['conduct'] = 'Falta de colaboración sistemática en la realización de las actividades.Contraria'
-        reports[0]['incident'] = 'No hubo agresión ni daños.'
-        draft = draft_facts(reports)
-        self.assertIn('2 en total', draft)
-        self.assertIn('entre el 01/10/2026 y el 02/10/2026', draft)
-        self.assertIn('se niega a realizar las actividades', draft)
-        self.assertNotIn('incumplimiento de las normas', draft)
-        self.assertNotIn('falta de colaboración', draft)
-        self.assertNotIn('agresión', draft)
-        self.assertNotIn('daños', draft)
-        self.assertNotIn('Se propone esclarecer', draft)
-        self.assertNotIn('sanción', draft)
-        self.assertNotIn('\n', draft)
-
-    def test_unknown_narratives_are_explicitly_pending_review(self):
-        reports, _ = matching_reports(self.snapshot, self.student)
-        reports[0]['incident'] = 'Una incidencia que requiere leer el relato.'
-        draft = draft_facts(reports)
-        self.assertIn('detalles de 1 parte pendientes', draft)
-        self.assertNotIn(reports[1]['incident'], draft)
-
-    def test_concrete_school_style_groups_behaviors_without_copying_accounts(self):
-        base = matching_reports(self.snapshot, self.student)[0][0]
-        narratives = [
-            'Se va del aula en mitad de la sesión', 'interrupciones continuas',
-            'Usa el móvil en clase. Se le pide que lo apague y no hace caso.',
-            'No hacer caso a la profesora. Hablarle mal a la profesora',
-            'No entra a clase y se queda en los pasillos del centro. Expulsión',
-            'Pintadas con insultos a Jefes de Estudios',
-        ]
-        reports = [{**base, 'incident': text, 'id': str(i)} for i, text in enumerate(narratives)]
-        draft = draft_facts(reports)
-        for phrase in ('Interrumpe', 'Abandona', 'Permanece', 'Utiliza el móvil',
-                       'desatiende las indicaciones', 'forma inadecuada', 'pintadas con insultos', '6 en total'):
-            self.assertIn(phrase.lower(), draft.lower())
-        self.assertEqual(draft.count('desatiende las indicaciones'), 1)
-        self.assertNotIn('pendientes', draft)
-        self.assertNotIn('Expulsión', draft)
-        self.assertNotIn('sin permiso', draft)
-        self.assertNotIn('daños', draft)
-
-    def test_no_accusation_from_negation_quotation_or_another_subject(self):
-        base = matching_reports(self.snapshot, self.student)[0][0]
-        for text in ('No utiliza el móvil en clase.', 'Dice: "Usa el móvil en clase".', '"Usa el móvil en clase".',
-                     'Otro alumno lleva el teléfono. Usa el móvil en clase.',
-                     'No hubo agresión. Interrupciones continuas.'):
-            with self.subTest(text=text):
-                draft = draft_facts([{**base, 'incident': text}])
-                self.assertNotIn('Utiliza', draft)
-                self.assertNotIn('interrumpe', draft)
-                self.assertNotIn('agresión', draft)
-                self.assertIn('pendientes de revisión', draft)
-
-    def test_repeat_behavior_is_deduplicated_and_only_selected_facts_appear(self):
-        base = matching_reports(self.snapshot, self.student)[0][0]
-        report = {**base, 'incident': 'interrupciones continuas'}
-        draft = draft_facts([report, {**report, 'id': 'other'}])
-        self.assertEqual(draft.lower().count('interrumpe'), 1)
-        self.assertNotIn('pintadas', draft)
-        self.assertNotIn('móvil', draft)
-
-
 class DisciplineApiTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -145,7 +70,7 @@ class DisciplineApiTests(unittest.TestCase):
         with patch('disciplinarios.app.init_app'):
             self.app = create_app()
         self.app.config.update(TESTING=True, DATABASE=str(self.root / 'test.sqlite3'),
-                               SESSION_COOKIE_SECURE=False, DISCIPLINE_REPORTS_PATH=str(self.source))
+                               SESSION_COOKIE_SECURE=False, DISCIPLINE_REPORTS_PATH=str(self.source), DISCIPLINE_REDACTION_ENABLED=True)
         self.app.teardown_appcontext(close_db)
         self.db = sqlite3.connect(self.app.config['DATABASE'])
         self.addCleanup(self.db.close)
@@ -155,6 +80,17 @@ class DisciplineApiTests(unittest.TestCase):
         self.db.commit()
         self.client = self.app.test_client()
         self.login(1)
+        self.job_reports = []
+        self.gateway = patch('disciplinarios.views.redaction_request', side_effect=self.fake_gateway).start()
+        self.addCleanup(patch.stopall)
+
+    def fake_gateway(self, path, payload=None):
+        if path == '/jobs':
+            self.job_reports = payload['reports']
+            return {'state': 'pending', 'job_id': 'j' * 32}
+        return {'state': 'ready', 'synthesis': {'sentences': [
+            {'text': 'Se recogen incidencias durante las actividades del centro.',
+             'evidence': [{'id': r['id'], 'quote': r['incident']} for r in self.job_reports]}], 'review_ids': []}}
 
     def login(self, user_id):
         with self.client.session_transaction() as session:
@@ -163,7 +99,7 @@ class DisciplineApiTests(unittest.TestCase):
 
     def draft(self, ids, source=None, csrf=True):
         return self.client.post('/api/students/1/discipline-draft',
-                                json={'report_ids': ids, 'source_sha256': source or self.snapshot['source_sha256']},
+                                json={'report_ids': ids, 'source_sha256': source or self.snapshot['source_sha256'], 'async': True},
                                 headers={'X-CSRF-Token': 'test'} if csrf else {})
 
     def test_lookup_and_selected_draft_leave_cases_unsaved(self):
@@ -173,11 +109,55 @@ class DisciplineApiTests(unittest.TestCase):
         self.assertEqual(response.json['source_checked_at'], self.snapshot['prepared_at'])
         report = response.json['reports'][0]
         response = self.draft([report['id']])
+        self.assertEqual(response.status_code, 202)
+        response = self.client.get(response.json['status_url'])
         self.assertEqual(response.status_code, 200)
         self.assertIn('01/10/2026', response.json['draft'])
         self.assertNotIn(report['incident'], response.json['draft'])
         self.assertEqual(response.json['student_id'], 1)
         self.assertEqual(self.db.execute('SELECT count(*) FROM cases').fetchone()[0], 0)
+
+    def test_model_unavailable_does_not_offer_a_placeholder_draft(self):
+        self.gateway.side_effect = RedactionError('No disponible')
+        report = matching_reports(self.snapshot, {'full_name': 'Ana Pérez García', 'group_name': 'E_1A'})[0][0]
+        response = self.draft([report['id']])
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn('draft', response.json)
+
+    def test_quality_gate_disables_only_drafting(self):
+        self.app.config['DISCIPLINE_REDACTION_ENABLED'] = False
+        self.assertEqual(self.draft(['anything']).status_code, 503)
+        self.assertEqual(self.client.get('/api/students/1/discipline-reports').status_code, 200)
+        self.gateway.assert_not_called()
+
+    def test_old_open_form_is_prompted_to_reload_not_given_undefined_draft(self):
+        response = self.client.post('/api/students/1/discipline-draft', json={'report_ids': ['old']}, headers={'X-CSRF-Token': 'test'})
+        self.assertEqual(response.status_code, 409)
+        self.assertIn('actualizado', response.json['error'])
+        self.gateway.assert_not_called()
+
+    def test_poll_ticket_student_user_and_source_binding(self):
+        report = matching_reports(self.snapshot, {'full_name': 'Ana Pérez García', 'group_name': 'E_1A'})[0][0]
+        response = self.draft([report['id']])
+        url = response.json['status_url']
+        self.assertEqual(self.client.get(url.replace('/students/1/', '/students/2/')).status_code, 403)
+        self.db.execute("update users set role='admin' where id=2")
+        self.db.commit()
+        self.login(2)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.login(1)
+        self.snapshot['source_sha256'] = 'changed'
+        self.source.write_text(json.dumps(self.snapshot))
+        self.assertEqual(self.client.get(url).status_code, 409)
+        self.assertEqual(self.client.get('/api/students/1/discipline-draft-status?ticket=invalid').status_code, 400)
+
+    def test_poll_rejects_an_invented_quote(self):
+        report = matching_reports(self.snapshot, {'full_name': 'Ana Pérez García', 'group_name': 'E_1A'})[0][0]
+        response = self.draft([report['id']])
+        self.gateway.side_effect = None
+        self.gateway.return_value = {'state': 'ready', 'synthesis': {'sentences': [
+            {'text': 'Una redacción no verificada.', 'evidence': [{'id': report['id'], 'quote': 'inventado'}]}], 'review_ids': []}}
+        self.assertEqual(self.client.get(response.json['status_url']).status_code, 503)
 
     def test_other_students_records_cannot_be_injected(self):
         other = next(r for r in self.snapshot['reports'] if r['student_name'] == 'Lopez, Luis')

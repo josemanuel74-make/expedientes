@@ -28,10 +28,12 @@ from flask import (
     url_for,
 )
 import xlrd
+from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 
 from .auth import ACTIVE_INSTRUCTOR_STATUSES, admin_required, login_required, send_email_message
 from .db import get_db
-from .discipline import draft_facts, load_snapshot, matching_reports, normalized, person_key
+from .discipline import load_snapshot, matching_reports, normalized, person_key
+from .redaction import RedactionError, minimal_reports, private_json, render_synthesis, validate_synthesis
 from .directory import (
     find_instructor,
     format_person_name,
@@ -1806,9 +1808,13 @@ def student_discipline_reports(student_id: int):
 @main_bp.post("/api/students/<int:student_id>/discipline-draft")
 @admin_required
 def student_discipline_draft(student_id: int):
+    if not current_app.config.get('DISCIPLINE_REDACTION_ENABLED'):
+        return jsonify({'error': 'El motor de borradores está en comprobación. Los partes siguen disponibles y puedes editar los hechos manualmente.'}), 503
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
         return jsonify({"error": "Solicitud no válida."}), 400
+    if payload.get('async') is not True:
+        return jsonify({'error': 'La aplicación se ha actualizado. Conserva los datos introducidos y vuelve a abrir esta pantalla para usar el nuevo borrador.'}), 409
     identifiers = payload.get("report_ids")
     if not isinstance(identifiers, list) or not 1 <= len(identifiers) <= 50 or any(not isinstance(v, str) for v in identifiers):
         return jsonify({"error": "Selecciona entre 1 y 50 partes."}), 400
@@ -1821,12 +1827,74 @@ def student_discipline_draft(student_id: int):
         selected = [r for r in reports if r["id"] in set(identifiers)]
         if len(selected) != len(set(identifiers)):
             return jsonify({"error": "La selección contiene partes que no corresponden a este alumno."}), 400
-        text = draft_facts(selected)
+        inputs = minimal_reports(selected)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
-    log_action("draft_from_discipline_reports", "student", student_id,
-               json.dumps({"source": snapshot["source_sha256"], "parts": [r["id"] for r in selected]}))
-    return jsonify({"student_id": student_id, "draft": text, "count": len(selected)})
+    try:
+        data = redaction_request('/jobs', {'reports': inputs})
+        if data.get('state') == 'error':
+            raise RedactionError(data.get('error', 'El motor está ocupado.'))
+        job_id = data['job_id']
+        if not isinstance(job_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{20,64}', job_id):
+            raise RedactionError('El motor devolvió un trabajo no válido.')
+    except (RedactionError, KeyError, TypeError, AttributeError) as exc:
+        return jsonify({'error': str(exc) if isinstance(exc, RedactionError) else 'Respuesta no válida del motor de redacción.'}), 503
+    ticket = redaction_signer().dumps({'job': job_id, 'student': student_id, 'user': g.user['id'],
+                                      'source': snapshot['source_sha256'], 'parts': [r['id'] for r in selected]})
+    log_action('draft_from_discipline_reports', 'student', student_id,
+               json.dumps({'source': snapshot['source_sha256'], 'parts': [r['id'] for r in selected], 'engine': 'private_model'}))
+    return jsonify({'student_id': student_id, 'state': 'pending',
+                    'status_url': url_for('main.student_discipline_draft_status', student_id=student_id, ticket=ticket)}), 202
+
+
+def redaction_signer():
+    return URLSafeTimedSerializer(current_app.secret_key, salt='private-discipline-draft')
+
+
+def redaction_request(path, payload=None):
+    token = current_app.config['DISCIPLINE_REDACTION_TOKEN']
+    if not token:
+        raise RedactionError('El motor de redacción privada no está configurado.')
+    return private_json(current_app.config['DISCIPLINE_REDACTION_URL'].rstrip('/') + path, payload, token=token)
+
+
+@main_bp.get('/api/students/<int:student_id>/discipline-draft-status')
+@admin_required
+def student_discipline_draft_status(student_id):
+    try:
+        ticket = redaction_signer().loads(request.args.get('ticket', ''), max_age=900)
+    except (BadSignature, SignatureExpired):
+        return jsonify({'error': 'La solicitud del borrador ha caducado o no es válida.'}), 400
+    if ticket.get('student') != student_id or ticket.get('user') != g.user['id']:
+        abort(403)
+    try:
+        student = discipline_student(student_id)
+        snapshot = load_snapshot(Path(current_app.config['DISCIPLINE_REPORTS_PATH']))
+        if snapshot['source_sha256'] != ticket['source']:
+            return jsonify({'error': 'Los partes han cambiado. Vuelve a consultarlos y solicita otro borrador.'}), 409
+        reports, _ = matching_reports(snapshot, student)
+        selected = [r for r in reports if r['id'] in ticket['parts']]
+        if len(selected) != len(ticket['parts']):
+            raise RedactionError('La selección del borrador ya no es válida.')
+        data = redaction_request('/jobs/' + ticket['job'])
+        if data.get('state') == 'pending':
+            return jsonify({'state': 'pending', 'student_id': student_id})
+        if data.get('state') != 'ready':
+            raise RedactionError(data.get('error', 'No se ha podido generar el borrador.'))
+        value = validate_synthesis(data['synthesis'], selected)
+        text = render_synthesis(value, selected)
+        sources = {r['id']: r for r in selected}
+        evidence = [{'text': sentence['text'], 'citations': [
+            {'date': sources[e['id']]['date'], 'quote': e['quote'],
+             'sheet': sources[e['id']]['source_sheet'], 'row': sources[e['id']]['source_row']}
+            for e in sentence['evidence']]} for sentence in value['sentences']]
+    except (ValueError, KeyError, TypeError) as exc:
+        return jsonify({'error': str(exc) if isinstance(exc, ValueError) else 'Respuesta no válida del motor de redacción.'}), 503
+    return jsonify({'state': 'ready', 'student_id': student_id, 'draft': text, 'count': len(selected),
+                    'review_count': len(value['review_ids']), 'evidence': evidence,
+                    'review_parts': [{'date': sources[key]['date'], 'sheet': sources[key]['source_sheet'],
+                                      'row': sources[key]['source_row'], 'incident': sources[key]['incident']}
+                                     for key in value['review_ids']]})
 
 
 @main_bp.route("/cases/<int:case_id>/edit", methods=("GET", "POST"))

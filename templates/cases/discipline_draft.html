@@ -13,7 +13,9 @@
   </div>
   <div id="discipline-preview" hidden>
     <label>Borrador para revisión de Jefatura de Estudios<textarea id="discipline-draft" rows="9"></textarea></label>
-    <button type="button" class="button button-secondary" id="discipline-apply">Añadir a Hechos</button>
+    <details id="discipline-evidence"><summary>Fuentes del borrador</summary><div id="discipline-citations"></div></details>
+    <label class="discipline-approval"><input type="checkbox" id="discipline-approved"><span>Revisión completada por Jefatura</span></label>
+    <button type="button" class="button button-secondary" id="discipline-apply" disabled>Añadir a Hechos</button>
   </div>
   <input type="hidden" name="facts_source_student_id" id="facts-source-student" value="">
 </div>

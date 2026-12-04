@@ -11,6 +11,8 @@
   const selection = document.getElementById("discipline-selection");
   const preview = document.getElementById("discipline-preview");
   const draft = document.getElementById("discipline-draft");
+  const approval = document.getElementById("discipline-approved");
+  const apply = document.getElementById("discipline-apply");
   let revision = 0;
   let sourceHash = "";
   let draftStudent = "";
@@ -39,6 +41,8 @@
     reports.replaceChildren();
     selection.hidden = true;
     preview.hidden = true;
+    approval.checked = false;
+    apply.disabled = true;
     sourceHash = "";
     draftStudent = "";
     generate.disabled = true;
@@ -61,6 +65,8 @@
   });
   student.addEventListener("change", reset);
   facts.addEventListener("input", checkFacts);
+  approval.addEventListener("change", () => { apply.disabled = !approval.checked; });
+  draft.addEventListener("input", () => { approval.checked = false; apply.disabled = true; });
 
   load.addEventListener("click", async () => {
     reset();
@@ -120,16 +126,53 @@
     generate.disabled = true;
     status.textContent = "Preparando borrador…";
     try {
-      const data = await jsonResponse(await fetch(url(root.dataset.draftUrl, id), {
+      let data = await jsonResponse(await fetch(url(root.dataset.draftUrl, id), {
         method: "POST", credentials: "same-origin",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": root.closest("form").querySelector('[name="csrf_token"]').value },
-        body: JSON.stringify({ report_ids: ids, source_sha256: sourceHash }),
+        body: JSON.stringify({ report_ids: ids, source_sha256: sourceHash, async: true }),
       }));
+      let polls = 0;
+      const statusUrl = data.status_url;
+      while (data.state === "pending") {
+        if (current !== revision || student.value !== id) return;
+        if (++polls > 360 || !statusUrl) throw new Error("El borrador está tardando demasiado. Vuelve a intentarlo.");
+        status.textContent = "Redactando y contrastando los hechos con los partes seleccionados…";
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        if (current !== revision || student.value !== id) return;
+        data = await jsonResponse(await fetch(statusUrl, {credentials: "same-origin"}));
+      }
       if (current !== revision || student.value !== id) return;
+      if (data.state !== "ready" || data.student_id !== Number(id)) throw new Error("Respuesta no válida del motor de redacción.");
       draft.value = data.draft;
+      approval.checked = false;
+      apply.disabled = true;
       draftStudent = id;
       preview.hidden = false;
+      const citations = document.getElementById("discipline-citations");
+      citations.replaceChildren();
+      (data.evidence || []).forEach(sentence => {
+        const paragraph = document.createElement("p");
+        const heading = document.createElement("strong");
+        heading.textContent = sentence.text;
+        paragraph.appendChild(heading);
+        sentence.citations.forEach(citation => {
+          const source = document.createElement("span");
+          source.style.display = "block";
+          source.textContent = `${citation.date.split("-").reverse().join("/")} · ${citation.sheet}, fila ${citation.row}: ${citation.quote}`;
+          paragraph.appendChild(source);
+        });
+        citations.appendChild(paragraph);
+      });
+      (data.review_parts || []).forEach(part => {
+        const paragraph = document.createElement("p");
+        const heading = document.createElement("strong");
+        heading.textContent = `Pendiente de concreción: ${part.date.split("-").reverse().join("/")} · ${part.sheet}, fila ${part.row}. `;
+        paragraph.append(heading, document.createTextNode(part.incident));
+        citations.appendChild(paragraph);
+      });
+      document.getElementById("discipline-evidence").open = false;
       status.textContent = `Borrador preparado con ${data.count} ${data.count === 1 ? "parte" : "partes"} para revisión de Jefatura.`;
+      if (data.review_count) status.textContent += ` Hay detalles de ${data.review_count} partes pendientes de concretar a partir de los originales.`;
     } catch (error) {
       if (current === revision) status.textContent = error.message;
     } finally {
@@ -137,8 +180,8 @@
     }
   });
 
-  document.getElementById("discipline-apply").addEventListener("click", () => {
-    if (draftStudent !== student.value || !draft.value.trim()) return;
+  apply.addEventListener("click", () => {
+    if (!approval.checked || draftStudent !== student.value || !draft.value.trim()) return;
     if (origin.value && origin.value !== student.value && facts.value.trim()) {
       status.textContent = "Borra el borrador del alumno anterior antes de añadir otro.";
       return;

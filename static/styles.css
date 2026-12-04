@@ -1052,6 +1052,11 @@ textarea {
 .discipline-assistant [hidden] { display: none; }
 #discipline-preview { margin-top: 16px; }
 #discipline-preview button { margin-top: 12px; }
+#discipline-evidence { margin-top: 12px; }
+#discipline-evidence summary { cursor: pointer; }
+#discipline-citations { overflow-wrap: anywhere; font-weight: 400; }
+.discipline-approval { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 12px; margin-top: 16px; }
+.discipline-approval input { width: 18px; height: 18px; padding: 0; margin-top: 4px; }
 
 .family-upload .stack-form {
   display: grid;
