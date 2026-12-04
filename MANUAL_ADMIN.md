@@ -66,6 +66,8 @@ El borrador sigue el estilo breve de los expedientes del centro: un párrafo con
 
 La pantalla muestra la fecha del Excel consultado. La copia de partes se actualiza cada cinco minutos mientras el Mac encargado de la sincronización está encendido, con sesión iniciada y conexión. Si falta la copia o hay una identidad ambigua, la app lo indica y no redacta.
 
+Excel modificado indica cuándo cambió el archivo de origen. Copia comprobada indica cuándo se verificó y publicó por última vez su contenido. Si no cambia el archivo, esta comprobación se renueva al menos cada 24 horas de funcionamiento. Si pasan más de 36 horas sin comprobar la copia, se muestra un aviso: podrían faltar partes nuevos.
+
 ## Generar un documento
 
 1. Abre el expediente.

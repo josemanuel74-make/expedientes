@@ -96,8 +96,15 @@
       });
       selection.hidden = data.reports.length === 0;
       const modified = new Date(data.source_modified_at);
-      const stamp = Number.isNaN(modified.getTime()) ? "" : ` Excel actualizado: ${modified.toLocaleString("es-ES")}.`;
+      const stamp = Number.isNaN(modified.getTime()) ? "" : ` Excel modificado: ${modified.toLocaleString("es-ES")}.`;
       status.textContent = `${data.total} partes coincidentes. Curso ${data.school_year}.${stamp}`;
+      const checked = data.source_checked_at ? new Date(data.source_checked_at) : null;
+      if (checked && !Number.isNaN(checked.getTime())) {
+        status.textContent += ` Copia comprobada: ${checked.toLocaleString("es-ES")}.`;
+      }
+      if (!checked || Number.isNaN(checked.getTime()) || Date.now() - checked.getTime() > 36 * 60 * 60 * 1000) {
+        status.textContent += " Aviso: la copia de partes no tiene una comprobación reciente. Puede faltar información nueva.";
+      }
       if (data.excluded_unit) status.textContent += ` Hay ${data.excluded_unit} registros con ese nombre en otra unidad que no se han incluido.`;
     } catch (error) {
       if (current === revision) status.textContent = error.message;

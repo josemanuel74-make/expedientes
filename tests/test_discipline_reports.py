@@ -170,6 +170,7 @@ class DisciplineApiTests(unittest.TestCase):
         response = self.client.get('/api/students/1/discipline-reports')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.json['reports']), 2)
+        self.assertEqual(response.json['source_checked_at'], self.snapshot['prepared_at'])
         report = response.json['reports'][0]
         response = self.draft([report['id']])
         self.assertEqual(response.status_code, 200)

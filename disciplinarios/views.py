@@ -1799,6 +1799,7 @@ def student_discipline_reports(student_id: int):
         "student_id": student_id, "reports": reports, "total": len(reports),
         "excluded_unit": excluded, "source_sha256": snapshot["source_sha256"],
         "source_modified_at": snapshot["source_modified_at"], "school_year": snapshot["school_year"],
+        "source_checked_at": snapshot.get("prepared_at"),
     })
 
 

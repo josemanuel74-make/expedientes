@@ -9,16 +9,20 @@ import subprocess
 import sys
 import tempfile
 
+from sync_discipline_reports import resolve_excel
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--excel', type=Path, required=True)
+    source_config = parser.add_mutually_exclusive_group(required=True)
+    source_config.add_argument('--excel', type=Path)
+    source_config.add_argument('--fenicia-env', type=Path)
     parser.add_argument('--school-year', required=True)
     parser.add_argument('--identity', type=Path, required=True)
     args = parser.parse_args()
     if importlib.util.find_spec('openpyxl') is None:
         raise RuntimeError('Instala tools/requirements-discipline-sync.txt en este interprete de Python.')
-    excel = args.excel.expanduser().resolve(strict=True)
+    excel = resolve_excel(args.excel, args.fenicia_env)
     identity = args.identity.expanduser().resolve(strict=True)
     source = Path(__file__).resolve().parent
     support = Path.home() / 'Library/Application Support/ExpedientesTeamsSync'
@@ -31,8 +35,10 @@ def main():
             temporary = Path(stream.name)
             stream.write(data)
         temporary.replace(runtime / name)
+    source_arguments = (['--fenicia-env', str(args.fenicia_env.expanduser().resolve(strict=True))]
+                        if args.fenicia_env else ['--excel', str(excel)])
     command = [str(Path(sys.executable).resolve()), str(runtime / 'sync_discipline_reports.py'),
-               '--excel', str(excel), '--school-year', args.school_year,
+               *source_arguments, '--school-year', args.school_year,
                '--identity', str(identity), '--state', str(support / 'discipline-state.json')]
     environment = {'PYTHONUNBUFFERED': '1'}
     helper = support / 'coordinated-sha256'
