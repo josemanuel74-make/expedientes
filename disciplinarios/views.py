@@ -719,7 +719,7 @@ def get_case(case_id: int):
 def get_case_field_overrides(case_id: int) -> dict[str, str]:
     db = get_db()
     rows = db.execute(
-        "SELECT field_name, field_value FROM case_field_values WHERE case_id = ?",
+        "SELECT field_name, field_value FROM case_field_values WHERE case_id = ? AND field_name != 'nombreInstructor'",
         (case_id,),
     ).fetchall()
     return {row["field_name"]: row["field_value"] for row in rows}
@@ -832,9 +832,11 @@ def signature_enabled() -> bool:
 def save_case_field_overrides(case_id: int, values: dict[str, str]) -> None:
     db = get_db()
     for field_name, field_value in values.items():
+        # Assignment lives in cases; document defaults must never reassign access.
+        if field_name == "nombreInstructor":
+            continue
         if not str(field_value or "").strip():
             continue
-        normalized_value = format_person_name(field_value) if field_name == "nombreInstructor" else field_value
         db.execute(
             """
             INSERT INTO case_field_values (case_id, field_name, field_value, updated_at)
@@ -842,7 +844,7 @@ def save_case_field_overrides(case_id: int, values: dict[str, str]) -> None:
             ON CONFLICT(case_id, field_name)
             DO UPDATE SET field_value = excluded.field_value, updated_at = CURRENT_TIMESTAMP
             """,
-            (case_id, field_name, normalized_value),
+            (case_id, field_name, field_value),
         )
     db.commit()
 
@@ -1956,10 +1958,15 @@ def case_edit(case_id: int):
                 case_id,
             ),
         )
+        if instructor_changed:
+            db.execute("DELETE FROM case_field_values WHERE case_id = ? AND field_name = 'nombreInstructor'", (case_id,))
         db.commit()
         if instructor_changed and instructor_email:
             send_instructor_assignment_email(instructor_name, instructor_email, request.form["case_number"].strip())
-        log_action("update", "case", case_id, "Edición de expediente")
+        change_note = "Edición de expediente"
+        if instructor_changed:
+            change_note += f". Cambio de instructor: {case['instructor_email'] or '-'} -> {instructor_email or '-'}"
+        log_action("update", "case", case_id, change_note)
         flash("Expediente actualizado.", "success")
         return redirect(url_for("main.case_detail", case_id=case_id))
 
@@ -2210,6 +2217,8 @@ def case_generate_document(case_id: int):
         field_name: raw_submitted_values.get(field_name, "").strip() or str(existing_values.get(field_name, "")).strip()
         for field_name in fields
     }
+    if "nombreInstructor" in fields and case["instructor_name"]:
+        submitted_values["nombreInstructor"] = format_person_name(case["instructor_name"])
     validation_errors = validate_document_fields(fields, date_helper_items, submitted_values, submitted_dates, covered_fields)
     if validation_errors:
         for error in validation_errors:
