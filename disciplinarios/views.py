@@ -1274,6 +1274,12 @@ def get_signature_request_for_document(document_id: int):
 def build_unsigned_pdf(document_row, signature_row) -> Path:
     source_docx = Path(document_row["output_path"])
     unsigned_dir = source_docx.parent / "pdf"
+    if signature_row and signature_row["pdf_path"]:
+        cached_pdf = Path(signature_row["pdf_path"])
+        # A reviewed PDF belongs to one immutable DOCX version, never a shared template name.
+        if (cached_pdf.name == source_docx.with_suffix('.pdf').name
+                and cached_pdf.resolve().parent == unsigned_dir.resolve() and cached_pdf.is_file()):
+            return cached_pdf
     template_path = Path(current_app.config["PROJECT_ROOT"]) / document_row["template_name"]
 
     if signature_row and template_path.exists():
@@ -1289,7 +1295,7 @@ def build_unsigned_pdf(document_row, signature_row) -> Path:
             datetime.now(),
         )
         with tempfile.TemporaryDirectory(prefix="sign-docx-") as tmp_dir:
-            temp_docx = Path(tmp_dir) / template_path.name
+            temp_docx = Path(tmp_dir) / source_docx.name
             generate_document(template_path, temp_docx, merged_data)
             pdf_path = convert_docx_to_pdf(
                 temp_docx,
